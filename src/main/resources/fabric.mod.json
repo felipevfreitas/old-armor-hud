@@ -1,7 +1,7 @@
 {
 	"schemaVersion": 1,
 	"id": "old_armor_hud",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"name": "Old Armor HUD",
 	"description": "Move armor hud from the top of the hearts to the bottom of the hunger bar",
 	"authors": [
