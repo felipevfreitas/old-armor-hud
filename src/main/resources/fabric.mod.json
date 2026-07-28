@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "old_armor_hud",
+	"version": "1.0.0",
+	"name": "Old Armor HUD",
+	"description": "Move armor hud from the top of the hearts to the bottom of the hunger bar",
+	"authors": [
+		"Felipe Freitas"
+	],
+	"contact": {},
+	"license": "CC0-1.0",
+	"icon": "assets/modid/icon.png",
+	"environment": "client",
+	"entrypoints": {},
+	"mixins": [
+		{
+			"config": "modid.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.19.3",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
