@@ -29,14 +29,31 @@ public abstract class HudMixin {
     private static final Identifier AIR_EMPTY = Identifier.withDefaultNamespace("hud/air_empty");
 
     // --- SHADOWS DA HUD VANILLA ---
+    @Shadow private int tickCount;
     @Shadow private int lastHealth;
     @Shadow private long healthBlinkTime;
     @Shadow private long lastHealthTime;
+
     @Shadow abstract Player getCameraPlayer();
     @Shadow abstract LivingEntity getPlayerVehicleWithHealth();
     @Shadow abstract int getVehicleMaxHearts(LivingEntity vehicle);
     @Shadow abstract void extractHearts(GuiGraphicsExtractor graphics, Player player, int xLeft, int yLineBase, int healthRowHeight, int heartOffsetIndex, float maxHealth, int currentHealth, int oldHealth, int absorption, boolean blink);
     @Shadow abstract void extractFood(GuiGraphicsExtractor graphics, Player player, int yLineBase, int xRight);
+    @Shadow abstract void extractVehicleHealth(GuiGraphicsExtractor graphics);
+
+    // Controle para permitir renderizar o cavalo APENAS quando for a nossa chamada customizada
+    private boolean isCustomVehicleRender = false;
+
+    /**
+     * Cancela a chamada nativa automática do Vanilla para evitar duplicidade,
+     * mas deixa passar quando for a nossa renderização controlada.
+     */
+    @Inject(method = "extractVehicleHealth(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V", at = @At("HEAD"), cancellable = true)
+    private void cancelVanillaVehicleHealth(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        if (!this.isCustomVehicleRender) {
+            ci.cancel();
+        }
+    }
 
     @Inject(method = "extractPlayerHealth", at = @At("HEAD"), cancellable = true)
     private void customHudLayout(GuiGraphicsExtractor graphics, CallbackInfo ci) {
@@ -45,25 +62,22 @@ public abstract class HudMixin {
 
         ci.cancel();
 
-        Hud hudInstance = (Hud) (Object) this;
-        int guiTicks = hudInstance.getGuiTicks();
         int currentHealth = Mth.ceil(player.getHealth());
 
-        // LÓGICA MANUAL DE ATUALIZAÇÃO DO PISCAR (BLINK/FLASH)
-        // Se a vida mudou desde o último tick, calcula a duração do piscar
+        // LÓGICA DE ATUALIZAÇÃO DO PISCAR (BLINK/FLASH)
         if (currentHealth < this.lastHealth && player.invulnerableTime > 0) {
             this.lastHealthTime = System.currentTimeMillis();
-            this.healthBlinkTime = guiTicks + 20;
+            this.healthBlinkTime = (long)(this.tickCount + 20);
         } else if (currentHealth > this.lastHealth && player.invulnerableTime > 0) {
             this.lastHealthTime = System.currentTimeMillis();
-            this.healthBlinkTime = guiTicks + 10;
+            this.healthBlinkTime = (long)(this.tickCount + 10);
         }
 
         if (System.currentTimeMillis() - this.lastHealthTime > 1000L) {
             this.lastHealth = currentHealth;
         }
 
-        boolean blink = this.healthBlinkTime > (long) guiTicks && (this.healthBlinkTime - (long) guiTicks) / 3L % 2L == 1L;
+        boolean blink = this.healthBlinkTime > (long)this.tickCount && (this.healthBlinkTime - (long)this.tickCount) / 3L % 2L == 1L;
 
         // Posições base da HUD
         int xLeft = graphics.guiWidth() / 2 - 91;
@@ -79,22 +93,39 @@ public abstract class HudMixin {
 
         int heartOffsetIndex = -1;
         if (player.hasEffect(MobEffects.REGENERATION)) {
-            heartOffsetIndex = guiTicks % Mth.ceil(maxHealth + 5.0F);
+            heartOffsetIndex = this.tickCount % Mth.ceil(maxHealth + 5.0F);
         }
 
         // 1. Armadura na direita
         renderCustomArmor(graphics, player, yLineBase, xRight);
 
-        // 2. Vida na esquerda (com suporte a blink e estado do ultimo tick)
+        // 2. Vida do Jogador na esquerda
         this.extractHearts(graphics, player, xLeft, yLineBase, healthRowHeight, heartOffsetIndex, maxHealth, currentHealth, this.lastHealth, totalAbsorption, blink);
 
         // Atualiza a vida antiga para o próximo tick após a renderização
         this.lastHealth = currentHealth;
 
-        // 3. Fome Dinâmica na direita
-        if (this.getVehicleMaxHearts(this.getPlayerVehicleWithHealth()) == 0) {
+        // 3. Fome vs Vida do Veículo na direita
+        LivingEntity vehicleWithHearts = this.getPlayerVehicleWithHealth();
+        int vehicleHearts = this.getVehicleMaxHearts(vehicleWithHearts);
+
+        if (vehicleHearts == 0) {
+            // Se NÃO estiver em montaria: desenha a FOME (desce 10px se tiver armadura)
             int yLineFood = (player.getArmorValue() > 0) ? (yLineBase - 10) : yLineBase;
             this.extractFood(graphics, player, yLineFood, xRight);
+        } else {
+            // Se ESTIVER em montaria: ativa a permissão para renderizar a vida do cavalo
+            this.isCustomVehicleRender = true;
+            if (player.getArmorValue() > 0) {
+                // Se tiver armadura, sobe a matriz da tela em 10px para renderizar acima dela
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(0.0F, -10.0F);
+                this.extractVehicleHealth(graphics);
+                graphics.pose().popMatrix();
+            } else {
+                this.extractVehicleHealth(graphics);
+            }
+            this.isCustomVehicleRender = false;
         }
 
         // 4. Oxigênio Invertido na esquerda

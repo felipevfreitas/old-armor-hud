@@ -1,14 +1,14 @@
 {
 	"schemaVersion": 1,
 	"id": "old_armor_hud",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"name": "Old Armor HUD",
 	"description": "Move armor hud from the top of the hearts to the bottom of the hunger bar",
 	"authors": [
 		"Felipe Freitas"
 	],
 	"contact": {},
-	"license": "CC0-1.0",
+	"license": "MIT",
 	"icon": "assets/modid/icon.png",
 	"environment": "client",
 	"entrypoints": {},
