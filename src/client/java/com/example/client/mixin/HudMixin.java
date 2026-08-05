@@ -3,6 +3,8 @@ package com.example.client.mixin;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.Hud;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
@@ -16,6 +18,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.function.IntFunction;
+
+/**
+ * Reorganiza a HUD vanilla:
+ * - Armadura vai para a direita.
+ * - Oxigênio vai para a esquerda (onde ficava a armadura) e sobe conforme
+ *   a quantidade de linhas de vida aumenta.
+ * - Fome e vida de montaria "reagem" à armadura: sobem 10px quando o
+ *   jogador tem armadura equipada, e voltam ao local original quando não tem.
+ */
 @Mixin(Hud.class)
 public abstract class HudMixin {
 
@@ -27,6 +39,13 @@ public abstract class HudMixin {
     private static final Identifier AIR = Identifier.withDefaultNamespace("hud/air");
     private static final Identifier AIR_POPPING = Identifier.withDefaultNamespace("hud/air_bursting");
     private static final Identifier AIR_EMPTY = Identifier.withDefaultNamespace("hud/air_empty");
+
+    // --- CONSTANTES DE LAYOUT ---
+    private static final int ICONS_PER_ROW = 10;
+    private static final int ICON_SPACING = 8;
+    private static final int ICON_SIZE = 9;
+    private static final int ARMOR_X_INSET = 81;
+    private static final int ARMOR_ROW_OFFSET = 10; // deslocamento de fome/montaria quando há armadura
 
     // --- SHADOWS DA HUD VANILLA ---
     @Shadow private int tickCount;
@@ -41,7 +60,7 @@ public abstract class HudMixin {
     @Shadow abstract void extractFood(GuiGraphicsExtractor graphics, Player player, int yLineBase, int xRight);
     @Shadow abstract void extractVehicleHealth(GuiGraphicsExtractor graphics);
 
-    // Controle para permitir renderizar o cavalo APENAS quando for a nossa chamada customizada
+    // Permite que a chamada vanilla de extractVehicleHealth passe apenas quando disparada por nós
     private boolean isCustomVehicleRender = false;
 
     /**
@@ -63,99 +82,165 @@ public abstract class HudMixin {
         ci.cancel();
 
         int currentHealth = Mth.ceil(player.getHealth());
+        boolean blink = updateHealthBlink(player, currentHealth);
 
-        // LÓGICA DE ATUALIZAÇÃO DO PISCAR (BLINK/FLASH)
+        int xLeft = graphics.guiWidth() / 2 - 91;
+        int xRight = graphics.guiWidth() / 2 + 91;
+        int yLineBase = graphics.guiHeight() - 39;
+
+        float maxHealth = Math.max((float) player.getAttributeValue(Attributes.MAX_HEALTH), (float) currentHealth);
+        int totalAbsorption = Mth.ceil(player.getAbsorptionAmount());
+        int numHealthRows = Mth.ceil((maxHealth + (float) totalAbsorption) / 2.0F / 10.0F);
+        int healthRowHeight = Math.max(10 - (numHealthRows - 2), 3);
+
+        int heartOffsetIndex = player.hasEffect(MobEffects.REGENERATION)
+                ? this.tickCount % Mth.ceil(maxHealth + 5.0F)
+                : -1;
+
+        // 1. Armadura na direita
+        renderArmor(graphics, player, yLineBase, xRight);
+
+        // 2. Vida do jogador na esquerda
+        this.extractHearts(graphics, player, xLeft, yLineBase, healthRowHeight, heartOffsetIndex, maxHealth, currentHealth, this.lastHealth, totalAbsorption, blink);
+        this.lastHealth = currentHealth;
+
+        // 3. Fome (sem montaria) ou vida da montaria (com montaria) na direita, reagindo à armadura
+        renderFoodOrVehicle(graphics, player, yLineBase, xRight);
+
+        // 4. Oxigênio na esquerda, subindo conforme o número de linhas de vida
+        int yLineAir = yLineBase - (numHealthRows * healthRowHeight);
+        renderAir(graphics, player, yLineAir, xLeft);
+    }
+
+    /**
+     * Atualiza o estado de piscar (blink) da vida e retorna se deve piscar neste frame.
+     */
+    private boolean updateHealthBlink(Player player, int currentHealth) {
         if (currentHealth < this.lastHealth && player.invulnerableTime > 0) {
             this.lastHealthTime = System.currentTimeMillis();
-            this.healthBlinkTime = (long)(this.tickCount + 20);
+            this.healthBlinkTime = this.tickCount + 20L;
         } else if (currentHealth > this.lastHealth && player.invulnerableTime > 0) {
             this.lastHealthTime = System.currentTimeMillis();
-            this.healthBlinkTime = (long)(this.tickCount + 10);
+            this.healthBlinkTime = this.tickCount + 10L;
         }
 
         if (System.currentTimeMillis() - this.lastHealthTime > 1000L) {
             this.lastHealth = currentHealth;
         }
 
-        boolean blink = this.healthBlinkTime > (long)this.tickCount && (this.healthBlinkTime - (long)this.tickCount) / 3L % 2L == 1L;
-
-        // Posições base da HUD
-        int xLeft = graphics.guiWidth() / 2 - 91;
-        int xRight = graphics.guiWidth() / 2 + 91;
-        int yLineBase = graphics.guiHeight() - 39;
-
-        // Cálculos de Vida e Absorção
-        float maxHealth = Math.max((float) player.getAttributeValue(Attributes.MAX_HEALTH), (float) currentHealth);
-        int totalAbsorption = Mth.ceil(player.getAbsorptionAmount());
-
-        int numHealthRows = Mth.ceil((maxHealth + (float) totalAbsorption) / 2.0F / 10.0F);
-        int healthRowHeight = Math.max(10 - (numHealthRows - 2), 3);
-
-        int heartOffsetIndex = -1;
-        if (player.hasEffect(MobEffects.REGENERATION)) {
-            heartOffsetIndex = this.tickCount % Mth.ceil(maxHealth + 5.0F);
-        }
-
-        // 1. Armadura na direita
-        renderCustomArmor(graphics, player, yLineBase, xRight);
-
-        // 2. Vida do Jogador na esquerda
-        this.extractHearts(graphics, player, xLeft, yLineBase, healthRowHeight, heartOffsetIndex, maxHealth, currentHealth, this.lastHealth, totalAbsorption, blink);
-
-        // Atualiza a vida antiga para o próximo tick após a renderização
-        this.lastHealth = currentHealth;
-
-        // 3. Fome vs Vida do Veículo na direita
-        LivingEntity vehicleWithHearts = this.getPlayerVehicleWithHealth();
-        int vehicleHearts = this.getVehicleMaxHearts(vehicleWithHearts);
-
-        if (vehicleHearts == 0) {
-            // Se NÃO estiver em montaria: desenha a FOME (desce 10px se tiver armadura)
-            int yLineFood = (player.getArmorValue() > 0) ? (yLineBase - 10) : yLineBase;
-            this.extractFood(graphics, player, yLineFood, xRight);
-        } else {
-            // Se ESTIVER em montaria: ativa a permissão para renderizar a vida do cavalo
-            this.isCustomVehicleRender = true;
-            if (player.getArmorValue() > 0) {
-                // Se tiver armadura, sobe a matriz da tela em 10px para renderizar acima dela
-                graphics.pose().pushMatrix();
-                graphics.pose().translate(0.0F, -10.0F);
-                this.extractVehicleHealth(graphics);
-                graphics.pose().popMatrix();
-            } else {
-                this.extractVehicleHealth(graphics);
-            }
-            this.isCustomVehicleRender = false;
-        }
-
-        // 4. Oxigênio Invertido na esquerda
-        int yLineAirLeft = yLineBase - (numHealthRows * healthRowHeight);
-        renderCustomAir(graphics, player, yLineAirLeft, xLeft);
+        return this.healthBlinkTime > this.tickCount && (this.healthBlinkTime - this.tickCount) / 3L % 2L == 1L;
     }
 
     /**
-     * Renderização de armadura na direita (sem espelhar textura)
+     * Deslocamento vertical aplicado à fome/montaria: sobe quando há armadura equipada.
      */
-    private void renderCustomArmor(GuiGraphicsExtractor graphics, Player player, int yLineBase, int xRight) {
+    private int armorRowOffset(Player player) {
+        return player.getArmorValue() > 0 ? -ARMOR_ROW_OFFSET : 0;
+    }
+
+    /**
+     * Decide entre desenhar a fome ou a vida da montaria, ambas reagindo à posição da armadura.
+     */
+    private void renderFoodOrVehicle(GuiGraphicsExtractor graphics, Player player, int yLineBase, int xRight) {
+        LivingEntity vehicle = this.getPlayerVehicleWithHealth();
+        int vehicleHearts = this.getVehicleMaxHearts(vehicle);
+
+        if (vehicleHearts == 0) {
+            int yLineFood = yLineBase + armorRowOffset(player);
+            this.extractFood(graphics, player, yLineFood, xRight);
+        } else {
+            renderShiftedIfArmored(graphics, player, () -> this.extractVehicleHealth(graphics));
+        }
+    }
+
+    /**
+     * Executa a renderização da vida da montaria deslocada 10px para cima quando há armadura,
+     * garantindo que o cancelamento vanilla seja liberado apenas durante esta chamada.
+     */
+    private void renderShiftedIfArmored(GuiGraphicsExtractor graphics, Player player, Runnable render) {
+        this.isCustomVehicleRender = true;
+        int offset = armorRowOffset(player);
+
+        if (offset != 0) {
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(0.0F, (float) offset);
+            render.run();
+            graphics.pose().popMatrix();
+        } else {
+            render.run();
+        }
+
+        this.isCustomVehicleRender = false;
+    }
+
+    /**
+     * Um ícone a desenhar numa posição da barra: qual textura, e se deve ser espelhada
+     * horizontalmente (usado pela meia-armadura, que não é simétrica).
+     */
+    private record IconSpec(Identifier texture, boolean mirrored) {
+        static IconSpec of(Identifier texture) {
+            return new IconSpec(texture, false);
+        }
+    }
+
+    /**
+     * Renderiza uma barra de 10 ícones espaçados horizontalmente, delegando a cada posição
+     * qual textura desenhar (e se espelhada) a uma função (usado por armadura e oxigênio).
+     */
+    private void renderIconBar(GuiGraphicsExtractor graphics, int x, int y, IntFunction<IconSpec> iconAt) {
+        for (int i = 0; i < ICONS_PER_ROW; i++) {
+            IconSpec icon = iconAt.apply(i);
+            if (icon == null || icon.texture() == null) continue;
+
+            int xo = x + i * ICON_SPACING;
+
+            if (icon.mirrored()) {
+                blitMirroredSprite(graphics, icon.texture(), xo, y, ICON_SIZE, ICON_SIZE);
+            } else {
+                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, icon.texture(), xo, y, ICON_SIZE, ICON_SIZE);
+            }
+        }
+    }
+
+    /**
+     * Desenha um sprite espelhado horizontalmente invertendo o UV de amostragem
+     * (u0/u1 trocados), em vez de aplicar uma escala negativa na matriz de pose.
+     * Espelhar via matriz inverte o determinante do quad e faz o back-face culling
+     * da pipeline descartar o desenho; espelhar via UV mantém a geometria normal
+     * (x0 < x1) e só troca o sentido em que a textura é lida, evitando o problema.
+     */
+    private void blitMirroredSprite(GuiGraphicsExtractor graphics, Identifier spriteId, int x, int y, int width, int height) {
+        TextureAtlas guiSprites = ((GuiGraphicsExtractorAccessor) graphics).hud$getGuiSprites();
+        TextureAtlasSprite sprite = guiSprites.getSprite(spriteId);
+
+        graphics.blit(sprite.atlasLocation(), x, y, x + width, y + height,
+                sprite.getU1(), sprite.getU0(), sprite.getV0(), sprite.getV1());
+    }
+
+    /**
+     * Armadura na direita. A barra cresce da direita para a esquerda (índice invertido),
+     * e o ícone de meia-armadura é espelhado para encostar corretamente nos ícones cheios.
+     */
+    private void renderArmor(GuiGraphicsExtractor graphics, Player player, int yLineBase, int xRight) {
         int armor = player.getArmorValue();
         if (armor <= 0) return;
 
-        int startX = xRight - 81;
+        int startX = xRight - ARMOR_X_INSET;
 
-        for (int i = 0; i < 10; ++i) {
-            int xo = startX + i * 8;
-            Identifier texture = (i * 2 + 1 < armor) ? ARMOR_FULL
-                    : (i * 2 + 1 == armor) ? ARMOR_HALF
-                    : ARMOR_EMPTY;
+        renderIconBar(graphics, startX, yLineBase, i -> {
+            int reversedIndex = ICONS_PER_ROW - 1 - i;
+            int filled = reversedIndex * 2 + 1;
 
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, texture, xo, yLineBase, 9, 9);
-        }
+            if (filled < armor) return IconSpec.of(ARMOR_FULL);
+            if (filled == armor) return new IconSpec(ARMOR_HALF, true);
+            return IconSpec.of(ARMOR_EMPTY);
+        });
     }
 
     /**
-     * Renderização de oxigênio na esquerda
+     * Oxigênio na esquerda.
      */
-    private void renderCustomAir(GuiGraphicsExtractor graphics, Player player, int yLineAir, int xLeft) {
+    private void renderAir(GuiGraphicsExtractor graphics, Player player, int yLineAir, int xLeft) {
         int maxAir = player.getMaxAirSupply();
         int currentAir = Math.clamp((long) player.getAirSupply(), 0, maxAir);
         boolean isUnderWater = player.isEyeInFluid(FluidTags.WATER);
@@ -165,15 +250,11 @@ public abstract class HudMixin {
         int fullBubbles = Mth.ceil((float) ((currentAir - 2) * 10) / (float) maxAir);
         int poppingPosition = Mth.ceil((float) (currentAir * 10) / (float) maxAir);
 
-        for (int i = 0; i < 10; ++i) {
-            int xo = xLeft + i * 8;
+        renderIconBar(graphics, xLeft, yLineAir, i -> {
             int bubbleIndex = i + 1;
-
-            Identifier texture = (bubbleIndex <= fullBubbles) ? AIR
-                    : (bubbleIndex == poppingPosition && isUnderWater) ? AIR_POPPING
-                    : AIR_EMPTY;
-
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, texture, xo, yLineAir, 9, 9);
-        }
+            if (bubbleIndex <= fullBubbles) return IconSpec.of(AIR);
+            if (bubbleIndex == poppingPosition && isUnderWater) return IconSpec.of(AIR_POPPING);
+            return IconSpec.of(AIR_EMPTY);
+        });
     }
 }
