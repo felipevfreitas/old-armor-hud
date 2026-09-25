@@ -4,8 +4,7 @@
 	"compatibilityLevel": "JAVA_21",
 	"client": [
 		"HudMixin",
-		"GuiGraphicsExtractorAccessor",
-		"EntityAccessor"
+		"GuiGraphicsExtractorAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1
