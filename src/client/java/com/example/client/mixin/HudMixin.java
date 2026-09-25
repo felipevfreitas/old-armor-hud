@@ -116,10 +116,12 @@ public abstract class HudMixin {
      * Atualiza o estado de piscar (blink) da vida e retorna se deve piscar neste frame.
      */
     private boolean updateHealthBlink(Player player, int currentHealth) {
-        if (currentHealth < this.lastHealth && player.invulnerableTime > 0) {
+        boolean invulnerable = ((EntityAccessor) player).hud$getInvulnerableTime() > 0;
+
+        if (currentHealth < this.lastHealth && invulnerable) {
             this.lastHealthTime = System.currentTimeMillis();
             this.healthBlinkTime = this.tickCount + 20L;
-        } else if (currentHealth > this.lastHealth && player.invulnerableTime > 0) {
+        } else if (currentHealth > this.lastHealth && invulnerable) {
             this.lastHealthTime = System.currentTimeMillis();
             this.healthBlinkTime = this.tickCount + 10L;
         }
